@@ -1,24 +1,31 @@
 // All the sample data and entity classes of the app live in this file.
 // Assignment 3: data is kept in memory (Lists of entity objects).
 
+import 'package:flutter/material.dart';
+
+// Current theme of the app (loaded from SharedPreferences in main.dart)
+final ValueNotifier<ThemeMode> themeMode = ValueNotifier(ThemeMode.light);
+
 // ---------------------------------------------------------------------------
 // Entity classes
 // ---------------------------------------------------------------------------
 
 class Medication {
+  final String? id; // Firestore document id (null for dummy data)
   final String name;
   final String dosage;
   final String frequency;
   final String rxcui;
 
   const Medication({
+    this.id,
     required this.name,
     required this.dosage,
     required this.frequency,
     required this.rxcui,
   });
 
-  // Ready for Assignment 4 (Firestore): object <-> Map.
+  // Object -> Map (for Firestore)
   Map<String, dynamic> toMap() => {
         'name': name,
         'dosage': dosage,
@@ -26,7 +33,10 @@ class Medication {
         'rxcui': rxcui,
       };
 
-  factory Medication.fromMap(Map<String, dynamic> map) => Medication(
+  // Map -> Object (the id comes from the Firestore document)
+  factory Medication.fromMap(Map<String, dynamic> map, {String? id}) =>
+      Medication(
+        id: id,
         name: map['name'] ?? '',
         dosage: map['dosage'] ?? '',
         frequency: map['frequency'] ?? '',

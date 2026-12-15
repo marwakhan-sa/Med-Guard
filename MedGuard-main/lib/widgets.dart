@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'data.dart';
 
 // Round medicine picture. If heroTag is given it flies to the detail screen.
@@ -180,6 +181,16 @@ class AppDrawer extends StatelessWidget {
             title: const Text('History'),
             selected: current == '/history',
             onTap: () => goTo(context, '/history'),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.dark_mode),
+            title: const Text('Dark mode'),
+            value: Theme.of(context).brightness == Brightness.dark,
+            onChanged: (value) async {
+              themeMode.value = value ? ThemeMode.dark : ThemeMode.light;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('darkMode', value);
+            },
           ),
           const Divider(),
           ListTile(

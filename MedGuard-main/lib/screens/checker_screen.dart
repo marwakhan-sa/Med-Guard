@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import '../data.dart';
+import '../medication_service.dart';
 import '../widgets.dart';
 import 'add_medication_screen.dart';
 import 'medication_detail_screen.dart';
 import 'results_screen.dart';
 import 'scan_screen.dart';
 
-// Main list screen: ListView.builder of MedicationCard + add / edit / delete.
+// Main list screen: medicines are saved in Cloud Firestore (add / edit / delete).
 class CheckerScreen extends StatefulWidget {
   const CheckerScreen({super.key});
 
@@ -15,9 +16,9 @@ class CheckerScreen extends StatefulWidget {
 }
 
 class _CheckerScreenState extends State<CheckerScreen> {
-  List<Medication> meds = List.from(sampleMeds);
-
-  String tagFor(int index) => 'med-$index-${meds[index].name}';
+  final service = MedicationService();
+  late final Stream<List<Medication>> medsStream = service.getMedications();
+  String searchText = '';
 
   void showMessage(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
@@ -25,17 +26,30 @@ class _CheckerScreenState extends State<CheckerScreen> {
       ..showSnackBar(SnackBar(content: Text(text), action: action));
   }
 
-  // Open the Add form and wait for the new object it returns.
+  // Runs a Firestore action, then shows a message (or an error message)
+  Future<void> run(
+    Future<void> action,
+    String message, {
+    SnackBarAction? undo,
+  }) async {
+    try {
+      await action;
+      if (!mounted) return;
+      showMessage(message, action: undo);
+    } catch (e) {
+      print('Save error: $e');
+      if (!mounted) return;
+      showMessage('Something went wrong: $e');
+    }
+  }
+
   Future<void> addMedicine() async {
     final result = await Navigator.push<Medication>(
       context,
       MaterialPageRoute(builder: (context) => const AddMedicationScreen()),
     );
     if (!mounted || result == null) return;
-    setState(() {
-      meds.add(result);
-    });
-    showMessage('${result.name} added');
+    run(service.addMedication(result), '${result.name} added');
   }
 
   Future<void> openScan() async {
@@ -44,55 +58,47 @@ class _CheckerScreenState extends State<CheckerScreen> {
       MaterialPageRoute(builder: (context) => const ScanScreen()),
     );
     if (!mounted || result == null) return;
-    setState(() {
-      meds.addAll(result);
-    });
+    for (final med in result) {
+      await service.addMedication(med);
+    }
+    if (!mounted) return;
     showMessage('${result.length} medicines added from scan');
   }
 
-  // Send the selected object forward; the detail screen may send back
-  // an edited Medication or the word 'delete'.
-  Future<void> openDetail(int index) async {
+  // The detail screen sends back an edited Medication or the word 'delete'
+  Future<void> openDetail(Medication med) async {
     final result = await Navigator.push<Object>(
       context,
       MaterialPageRoute(
         builder: (context) => MedicationDetailScreen(
-          medication: meds[index],
-          heroTag: tagFor(index),
+          medication: med,
+          heroTag: 'med-${med.id}',
         ),
       ),
     );
     if (!mounted || result == null) return;
 
     if (result is Medication) {
-      setState(() {
-        meds[index] = result;
-      });
-      showMessage('${result.name} updated');
+      run(service.updateMedication(result), '${result.name} updated');
     } else if (result == 'delete') {
-      removeMedicine(index);
+      removeMedicine(med);
     }
   }
 
-  void removeMedicine(int index) {
-    final removed = meds[index];
-    setState(() {
-      meds.removeAt(index);
-    });
-    showMessage(
-      '${removed.name} removed',
-      action: SnackBarAction(
+  void removeMedicine(Medication med) {
+    run(
+      service.deleteMedication(med),
+      '${med.name} removed',
+      undo: SnackBarAction(
         label: 'UNDO',
-        onPressed: () {
-          setState(() {
-            meds.insert(index.clamp(0, meds.length).toInt(), removed);
-          });
-        },
+        onPressed: () => service.restoreMedication(med),
       ),
     );
   }
 
-  void checkInteractions() {
+  Future<void> checkInteractions() async {
+    final meds = await service.getMedications().first;
+    if (!mounted) return;
     if (meds.length < 2) {
       showMessage('Add at least two medicines');
       return;
@@ -134,30 +140,65 @@ class _CheckerScreenState extends State<CheckerScreen> {
         ),
       ),
       body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-            child: Text(
-              'YOUR MEDICATIONS (${meds.length})',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: TextField(
+              decoration: const InputDecoration(
+                hintText: 'Search your medicines...',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) {
+                setState(() {
+                  searchText = value.trim().toLowerCase();
+                });
+              },
             ),
           ),
           Expanded(
-            child: meds.isEmpty
-                ? const Center(child: Text('No medicines yet. Tap + to add one.'))
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 90),
-                    itemCount: meds.length,
-                    itemBuilder: (context, index) {
-                      return MedicationCard(
-                        medication: meds[index],
-                        heroTag: tagFor(index),
-                        onTap: () => openDetail(index),
-                        onRemove: () => removeMedicine(index),
-                      );
-                    },
-                  ),
+            child: StreamBuilder<List<Medication>>(
+              stream: medsStream,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  print('Firestore error: ${snapshot.error}');
+                  return Center(
+                    child: Text('Could not load your medicines.\n${snapshot.error}'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                final meds = snapshot.data!
+                    .where((m) => m.name.toLowerCase().contains(searchText))
+                    .toList();
+
+                if (meds.isEmpty) {
+                  return Center(
+                    child: Text(
+                      searchText.isEmpty
+                          ? 'No medicines yet. Tap + to add one.'
+                          : 'No medicine matches "$searchText".',
+                    ),
+                  );
+                }
+
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 90),
+                  itemCount: meds.length,
+                  itemBuilder: (context, index) {
+                    final med = meds[index];
+                    return MedicationCard(
+                      medication: med,
+                      heroTag: 'med-${med.id}',
+                      onTap: () => openDetail(med),
+                      onRemove: () => removeMedicine(med),
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ],
       ),

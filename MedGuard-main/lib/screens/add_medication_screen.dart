@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data.dart';
+import '../rxnav_service.dart';
 
 // Add (or Edit) form. Returns the Medication with Navigator.pop(context, value).
 class AddMedicationScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
   late final TextEditingController dosageController;
   late final TextEditingController frequencyController;
   late final TextEditingController rxcuiController;
+  bool searching = false;
 
   bool get isEdit => widget.existing != null;
 
@@ -79,11 +81,57 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
     return null;
   }
 
-  void save() {
+  void showMessage(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  // Ask the RxNav API for the RxCUI of the typed medicine name
+  Future<void> lookupRxcui() async {
+    final name = nameController.text.trim();
+    if (name.isEmpty) {
+      showMessage('Type the medicine name first');
+      return;
+    }
+
+    setState(() => searching = true);
+    try {
+      final rxcui = await findRxcui(name);
+      if (!mounted) return;
+      if (rxcui == null) {
+        showMessage('No RxCUI found for "$name"');
+      } else {
+        rxcuiController.text = rxcui;
+        showMessage('RxCUI found: $rxcui');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      showMessage('Could not reach RxNav. Check your internet and try again.');
+    } finally {
+      if (mounted) setState(() => searching = false);
+    }
+  }
+
+  Future<void> save() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final rx = rxcuiController.text.trim();
+    var rx = rxcuiController.text.trim();
+
+    // no RxCUI typed: try to find it automatically, otherwise keep N/A
+    if (rx.isEmpty) {
+      setState(() => searching = true);
+      try {
+        rx = await findRxcui(nameController.text.trim()) ?? '';
+      } catch (e) {
+        rx = '';
+      }
+      if (!mounted) return;
+      setState(() => searching = false);
+    }
+
     final med = Medication(
+      id: widget.existing?.id,
       name: nameController.text.trim(),
       dosage: dosageController.text.trim(),
       frequency: frequencyController.text.trim(),
@@ -142,16 +190,30 @@ class _AddMedicationScreenState extends State<AddMedicationScreen> {
                 controller: rxcuiController,
                 keyboardType: TextInputType.number,
                 validator: validateRxcui,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'RxCUI (optional)',
                   hintText: 'e.g. 11289',
-                  prefixIcon: Icon(Icons.numbers),
-                  border: OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.numbers),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: searching
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          icon: const Icon(Icons.search),
+                          tooltip: 'Find RxCUI',
+                          onPressed: lookupRxcui,
+                        ),
                 ),
               ),
               const SizedBox(height: 24),
               FilledButton.icon(
-                onPressed: save,
+                onPressed: searching ? null : save,
                 icon: const Icon(Icons.check),
                 label: Text(isEdit ? 'Save Changes' : 'Add Medication'),
               ),

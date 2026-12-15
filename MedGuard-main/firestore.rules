@@ -31,9 +31,27 @@ service cloud.firestore {
           && data.createdAt == request.time;
     }
 
+    function validMedication() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['name', 'dosage', 'frequency', 'rxcui'])
+          && data.keys().hasOnly(['name', 'dosage', 'frequency', 'rxcui'])
+          && data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 100
+          && data.dosage is string
+          && data.frequency is string
+          && data.rxcui is string;
+    }
+
     match /users/{userId} {
       allow get: if ownsProfile(userId);
       allow create: if ownsProfile(userId) && validProfile();
+
+      // each user can only touch their own medicines
+      match /medications/{medId} {
+        allow read, delete: if ownsProfile(userId);
+        allow create, update: if ownsProfile(userId) && validMedication();
+      }
     }
   }
 }
